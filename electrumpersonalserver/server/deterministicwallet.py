@@ -23,33 +23,103 @@ def import_addresses(rpc, watchonly_addrs, wallets, change_param, count,
         + "address[es] and " + str(len(wallets)) + " wallet[s] into label \""
         + ADDRESSES_LABEL + "\"")
 
+    def descriptor_with_checksum(desc):
+        return rpc.call("getdescriptorinfo", [desc])["descriptor"]
+
+    def try_importdescriptors(descriptor_imports):
+        if len(descriptor_imports) == 0:
+            return True
+        try:
+            rpc.call("importdescriptors", [descriptor_imports])
+            logger.debug("Imported using importdescriptors")
+            return True
+        except JsonRpcError as e:
+            error_data = e.args[0] if len(e.args) > 0 else {}
+            code = error_data["code"] if isinstance(error_data, dict) and \
+                "code" in error_data else None
+            message = error_data["message"] if isinstance(error_data, dict) and\
+                "message" in error_data else repr(e)
+            if code == -32601:
+                logger.info("importdescriptors RPC missing, falling back to "
+                    "importmulti")
+                return False
+            if isinstance(message, str) and (
+                    "descriptor wallet" in message.lower()
+                    or "non-descriptor" in message.lower()
+                    or "legacy wallet" in message.lower()):
+                logger.info("Wallet is legacy; falling back to importmulti")
+                return False
+            raise
+
+    descriptor_imports = []
+    legacy_importmulti_calls = []
+
     watchonly_addr_param = [{"scriptPubKey": {"address": addr}, "label":
         ADDRESSES_LABEL, "watchonly": True, "timestamp": "now"}
         for addr in watchonly_addrs]
-    rpc.call("importmulti", [watchonly_addr_param, {"rescan": False}])
+    if len(watchonly_addr_param) > 0:
+        legacy_importmulti_calls.append([watchonly_addr_param, {"rescan":
+            False}])
+    descriptor_imports.extend([{"desc": descriptor_with_checksum("addr(" + addr
+        + ")"), "label": ADDRESSES_LABEL, "timestamp": "now"}
+        for addr in watchonly_addrs])
 
     for i, wal in enumerate(wallets):
         logger.info("Importing wallet " + str(i+1) + "/" + str(len(wallets)))
         if isinstance(wal, DescriptorDeterministicWallet):
             if change_param in (0, -1):
                 #import receive addrs
-                rpc.call("importmulti", [[{"desc": wal.descriptors[0], "range":
-                    [0, count-1], "label": ADDRESSES_LABEL, "watchonly": True,
-                    "timestamp": "now"}], {"rescan": False}])
+                descriptor_imports.append({"desc": wal.descriptors[0], "range":
+                    [0, count-1], "label": ADDRESSES_LABEL, "timestamp": "now",
+                    "internal": False})
+                legacy_importmulti_calls.append([[{"desc": wal.descriptors[0],
+                    "range": [0, count-1], "label": ADDRESSES_LABEL,
+                    "watchonly": True, "timestamp": "now"}], {"rescan":
+                    False}])
             if change_param in (1, -1):
                 #import change addrs
-                rpc.call("importmulti", [[{"desc": wal.descriptors[1], "range":
-                    [0, count-1], "label": ADDRESSES_LABEL, "watchonly": True,
-                    "timestamp": "now"}], {"rescan": False}])
+                descriptor_imports.append({"desc": wal.descriptors[1], "range":
+                    [0, count-1], "label": ADDRESSES_LABEL, "timestamp": "now",
+                    "internal": True})
+                legacy_importmulti_calls.append([[{"desc": wal.descriptors[1],
+                    "range": [0, count-1], "label": ADDRESSES_LABEL,
+                    "watchonly": True, "timestamp": "now"}], {"rescan":
+                    False}])
         else:
             #old-style-seed wallets
             logger.info("importing an old-style-seed wallet, will be slow...")
             for change in [0, 1]:
+                if change_param not in (change, -1):
+                    continue
                 addrs, spks = wal.get_addresses(change, 0, count)
                 addr_param = [{"scriptPubKey": {"address": a}, "label":
                     ADDRESSES_LABEL, "watchonly": True, "timestamp": "now"}
                     for a in addrs]
-                rpc.call("importmulti", [addr_param, {"rescan": False}])
+                legacy_importmulti_calls.append([addr_param, {"rescan": False}])
+                descriptor_imports.extend([{"desc": descriptor_with_checksum(
+                    "addr(" + a + ")"), "label": ADDRESSES_LABEL,
+                    "timestamp": "now", "internal": bool(change)} for a in
+                    addrs])
+
+    if try_importdescriptors(descriptor_imports):
+        logger.debug("Importing done")
+        return
+
+    for params in legacy_importmulti_calls:
+        try:
+            rpc.call("importmulti", params)
+        except JsonRpcError as e:
+            error_data = e.args[0] if len(e.args) > 0 else {}
+            code = error_data["code"] if isinstance(error_data, dict) and \
+                "code" in error_data else None
+            message = error_data["message"] if isinstance(error_data, dict) and\
+                "message" in error_data else repr(e)
+            if code == -32601:
+                raise RuntimeError("importmulti is unavailable (removed in "
+                    "Bitcoin Core v30). Use a descriptor wallet and rerun the "
+                    "import (`createwallet ... true true \"\" false true "
+                    "true`). Original error: " + str(message)) from e
+            raise
     logger.debug("Importing done")
 
 

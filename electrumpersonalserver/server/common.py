@@ -16,6 +16,7 @@ from ipaddress import ip_network, ip_address
 from electrumpersonalserver.server.jsonrpc import JsonRpc, JsonRpcError
 import electrumpersonalserver.server.hashes as hashes
 import electrumpersonalserver.server.deterministicwallet as deterministicwallet
+from electrumpersonalserver.server.deterministicwallet import ADDRESSES_LABEL
 import electrumpersonalserver.server.transactionmonitor as transactionmonitor
 from electrumpersonalserver.server.electrumprotocol import (
     SERVER_VERSION_NUMBER,
@@ -226,7 +227,18 @@ def run_electrum_server(rpc, txmonitor, config):
         time.sleep(0.2)
 
 def is_address_imported(rpc, address):
-    return rpc.call("getaddressinfo", [address])["iswatchonly"]
+    info = rpc.call("getaddressinfo", [address])
+    # Bitcoin Core v30+ removed iswatchonly (always false). Use labels or ismine
+    # to decide if the wallet knows this address.
+    labels = info.get("labels", [])
+    if isinstance(labels, list) and ADDRESSES_LABEL in labels:
+        return True
+    # Older nodes returned a single "label" string
+    if info.get("label") == ADDRESSES_LABEL:
+        return True
+    if "iswatchonly" in info and info["iswatchonly"]:
+        return True
+    return info.get("ismine", False)
 
 def get_scriptpubkeys_to_monitor(rpc, config):
     logger = logging.getLogger('ELECTRUMPERSONALSERVER')
@@ -560,4 +572,3 @@ if __name__ == "__main__":
         os.system("pause")
 
     sys.exit(res)
-

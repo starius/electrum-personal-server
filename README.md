@@ -57,9 +57,10 @@ which bitcoin addresses they are interested in.
   of any binaries before running them, or compile from source. The Bitcoin node
   must have wallet functionality enabled, and must have the RPC server switched on (`server=1`
   in bitcoin.conf). Create a wallet dedicated to Electrum Personal Server by running
-  `bitcoin-cli createwallet electrumpersonalserver true true "" false false true`
-  for Bitcoin Core v23.0 and up, or
-  `wallet=electrumpersonalserver` to the bitcoin.conf file for previous versions.
+  `bitcoin-cli createwallet electrumpersonalserver true true "" false true true`
+  (descriptor watch-only wallet). Bitcoin Core v30 removed legacy `importmulti`,
+  so if you previously created a non-descriptor wallet you need to create a new
+  descriptor wallet and point EPS at it.
 
 - If you dont already have it, download and install
   [Electrum bitcoin wallet](https://electrum.org/), and set up your Electrum
